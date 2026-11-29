@@ -54,21 +54,20 @@ func NewError[T any](rs *http.Response, opts ...func(o *ErrorOptions)) (*Error[T
 }
 
 func objMsg[T any](herr *Error[T], bb []byte, options ErrorOptions) error {
-	gotObject := false
 	var erro error
 	if options.withObject && !generichelper.IsNoType[T]() {
 		dec := json.NewDecoder(bytes.NewReader(bb))
 		dec.DisallowUnknownFields()
-		if erro = dec.Decode(&herr.Object); erro == nil {
-			if dec.More() {
-				// trailing data after the JSON value: not a clean 'T'
-				erro = errors.New("unexpected trailing data after JSON value")
-			} else {
-				gotObject = true
+		var object T
+		if erro = dec.Decode(&object); erro == nil {
+			if len(bytes.Trim(bb[dec.InputOffset():], " \t\r\n")) == 0 {
+				herr.Object = object
+				return nil
 			}
+			erro = errors.New("unexpected trailing data after JSON value")
 		}
 	}
-	if options.withMessage && !gotObject {
+	if options.withMessage {
 		if !utf8.Valid(bb) {
 			return errors.Join(erro, errors.New("invalid UTF-8-encoded runes"))
 		}

@@ -1,7 +1,9 @@
 package httphelper
 
 import (
+	"errors"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -102,13 +104,47 @@ func TestReqBody_TooLarge(t *testing.T) {
 	}
 }
 
+func TestReqBody_MaxInt64Limit(t *testing.T) {
+	original := MaxResponseBodySize
+	MaxResponseBodySize = math.MaxInt64
+	t.Cleanup(func() { MaxResponseBodySize = original })
+
+	cl, rq := newServer(t, http.StatusOK, "hello")
+	got, err := ReqBody[E](cl, rq, IsNotStatus2xx)
+	if err != nil || string(got) != "hello" {
+		t.Fatalf("ReqBody() = %q, %v; want hello, nil", got, err)
+	}
+}
+
+func TestReqBody_ErrorBodyFailure(t *testing.T) {
+	original := MaxResponseBodySize
+	MaxResponseBodySize = 4
+	t.Cleanup(func() { MaxResponseBodySize = original })
+
+	for _, body := range []string{"too large", "\xff"} {
+		cl, rq := newServer(t, http.StatusServiceUnavailable, body)
+		_, err := ReqBody[E](cl, rq, IsNotStatus2xx)
+		var herr *Error[E]
+		if !errors.As(err, &herr) || herr.StatusCode != http.StatusServiceUnavailable {
+			t.Errorf("body %q: want HTTP 503 in error chain, got %v", body, err)
+		}
+		if body == "too large" && !errors.Is(err, ErrResponseBodyTooLarge) {
+			t.Errorf("want ErrResponseBodyTooLarge in error chain, got %v", err)
+		}
+	}
+}
+
 func TestJSONReader(t *testing.T) {
 	r, err := JSONReader(nil)
 	if err != nil {
 		t.Fatalf("JSONReader(nil) error = %v", err)
 	}
-	if r != nil {
-		t.Errorf("JSONReader(nil) = %v, want nil", r)
+	rq, err := http.NewRequest(http.MethodPost, "/", r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rq.Body != http.NoBody {
+		t.Errorf("request body = %v, want http.NoBody", rq.Body)
 	}
 
 	r, err = JSONReader(O{Name: "Bob", Age: 5})

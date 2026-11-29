@@ -3,6 +3,7 @@ package httphelper
 import (
 	"errors"
 	"io"
+	"math"
 	"net/http"
 )
 
@@ -16,11 +17,15 @@ var ErrResponseBodyTooLarge = errors.New("response body too large")
 // readBody reads up to [MaxResponseBodySize] bytes from r,
 // returning [ErrResponseBodyTooLarge] if the limit is exceeded.
 func readBody(r io.Reader) ([]byte, error) {
-	bb, err := io.ReadAll(io.LimitReader(r, MaxResponseBodySize+1))
+	limit := MaxResponseBodySize
+	if limit < math.MaxInt64 {
+		r = io.LimitReader(r, limit+1)
+	}
+	bb, err := io.ReadAll(r)
 	if err != nil {
 		return nil, err
 	}
-	if int64(len(bb)) > MaxResponseBodySize {
+	if int64(len(bb)) > limit {
 		return nil, ErrResponseBodyTooLarge
 	}
 	return bb, nil

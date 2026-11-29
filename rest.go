@@ -2,6 +2,7 @@ package httphelper
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"github.com/solsw/generichelper"
@@ -10,7 +11,8 @@ import (
 // ReqBody sends the provided [http.Request] by the provided [http.Client]
 // and returns the contents of the response body.
 //
-// If 'isErr' is not nil and returns 'true', [httphelper.Error] is returned.
+// If 'isErr' reports an error response, the returned error contains an [Error].
+// If reading or decoding the error body fails, it also contains that cause.
 // [httphelper.Error.Object] of type 'E' is JSON-decoded from the response body.
 // If response body does not contain JSON-encoded 'E', but contains a string,
 // this string is returned in [httphelper.Error.Message] field.
@@ -26,7 +28,7 @@ func ReqBody[E any](cl *http.Client, rq *http.Request, isErr func(*http.Response
 		// !generichelper.IsNoType[E]() - is checked in NewError
 		herr, err := NewError[E](rs, ErrorOptionWithObject(), ErrorOptionWithMessage())
 		if err != nil {
-			return nil, err
+			return nil, errors.Join(&Error[E]{StatusCode: rs.StatusCode, Status: rs.Status}, err)
 		}
 		return nil, herr
 	}
@@ -36,7 +38,7 @@ func ReqBody[E any](cl *http.Client, rq *http.Request, isErr func(*http.Response
 // ReqD9e sends the provided [http.Request] by the provided [http.Client] and returns
 // output object of type 'O' deserialized by 'd9e' from the response body.
 //
-// If 'isErr' is not nil and returns 'true', [httphelper.Error] is returned.
+// Error responses are handled as in [ReqBody].
 // [httphelper.Error.Object] of type 'E' is JSON-decoded from the response body.
 // If response body does not contain JSON-encoded 'E', but contains a string,
 // this string is returned in [httphelper.Error.Message] field.
@@ -63,7 +65,7 @@ func ReqD9e[O, E any](cl *http.Client, rq *http.Request, isErr func(*http.Respon
 // ReqJSON sends the provided [http.Request] by the provided [http.Client] and returns
 // output object of type 'O' deserialized by [json.Unmarshal] from the response body.
 //
-// If 'isErr' is not nil and returns 'true', [httphelper.Error] is returned.
+// Error responses are handled as in [ReqBody].
 // [httphelper.Error.Object] of type 'E' is JSON-decoded from the response body.
 // If response body does not contain JSON-encoded 'E', but contains a string,
 // this string is returned in [httphelper.Error.Message] field.

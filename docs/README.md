@@ -39,8 +39,9 @@ as that type argument.
 ## Sending requests
 
 All senders take an `*http.Client`, an `*http.Request`, and an `isErr func(*http.Response) bool`.
-When `isErr` is non-nil and reports `true`, the sender returns an [`*Error[E]`](#error-handling)
-instead of decoding a success value.
+Pass `IsNotStatus2xx` to treat any status outside 200–299 as an HTTP error.
+Use `errors.As` to retrieve the status from the returned error. Passing `nil` for
+`isErr` processes every HTTP status through the success path.
 
 ```go
 package main
@@ -51,7 +52,6 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/solsw/generichelper"
 	"github.com/solsw/httphelper"
 )
 
@@ -62,8 +62,8 @@ type User struct {
 
 // APIError is the shape this API returns for error responses.
 type APIError struct {
-	Code    int    `json:"code"`
-	Reason  string `json:"reason"`
+	Code   int    `json:"code"`
+	Reason string `json:"reason"`
 }
 
 func getUser(ctx context.Context) (*User, error) {
@@ -80,7 +80,10 @@ func main() {
 	if err != nil {
 		var herr *httphelper.Error[APIError]
 		if errors.As(err, &herr) {
-			fmt.Printf("HTTP %d: %+v\n", herr.StatusCode, herr.Object)
+			fmt.Println(herr.Status)
+		}
+		if errors.Is(err, httphelper.ErrResponseBodyTooLarge) {
+			fmt.Println("Response body exceeded the configured limit")
 		}
 		return
 	}
@@ -100,7 +103,8 @@ if err != nil {
 rq, err := http.NewRequest(http.MethodPost, url, body)
 ```
 
-`JSONReader(nil)` returns `(nil, nil)`, so an absent body is handled naturally.
+`JSONReader(nil)` returns an empty, non-nil `*bytes.Reader`. Pass it directly to
+`http.NewRequest` or `http.NewRequestWithContext` to construct a request with `http.NoBody`.
 
 ### Custom deserialization
 
@@ -133,12 +137,22 @@ type Error[T any] struct {
 }
 ```
 
-When a sender produces an error response, it builds the `Error` with both object and message
-processing enabled. The body is interpreted as follows:
+When `isErr` reports an HTTP error, the sender preserves `StatusCode` and `Status`.
+The body determines which other fields are populated.
 
-- **Decodes cleanly as `T`** (strict: unknown fields and trailing data are rejected) → stored in `Object`.
-- **Does not decode as `T`** but is valid UTF-8 text → stored in `Message`.
-- **Empty body** → neither is set, but `StatusCode`/`Status` are still populated.
+| Error response body | Result |
+| --- | --- |
+| One JSON value that decodes as `T`, optionally followed by JSON whitespace | `Object` holds the decoded value. |
+| Valid UTF-8 text when object decoding fails or is skipped with `generichelper.NoType` | `Message` holds the original body verbatim. `Object` keeps its zero value. |
+| Empty body | Both `Object` and `Message` keep their zero values. |
+
+For example, when decoding into the `APIError` struct above, both
+`{"code":7,"extra":true}` (unknown field) and `{"code":7}]` (trailing delimiter)
+fall back to `Message`. Neither exposes a partially decoded `Code`.
+
+If the sender cannot read or interpret an error response body, use `errors.As` to retrieve
+the typed HTTP error and its status. The returned error also wraps the body-processing cause,
+so `errors.Is(err, httphelper.ErrResponseBodyTooLarge)` detects an oversized body.
 
 You can also build an error directly from a response with explicit options:
 
@@ -148,8 +162,9 @@ herr, err := httphelper.NewError[APIError](resp,
 	httphelper.ErrorOptionWithMessage())
 ```
 
-With no options, `NewError` does not read the body and returns an `Error` carrying only
-`StatusCode` and `Status`.
+With no options, `NewError` returns just the status fields and leaves the body unread.
+When called directly, `NewError` returns `nil, err` if body processing fails.
+The caller owns `resp.Body` and is responsible for closing it.
 
 ## Status checks
 
@@ -169,9 +184,13 @@ rq.Header.Set("Authorization", httphelper.AuthBasic("Aladdin", "open sesame"))
 
 ## Limiting response size
 
-To guard against unbounded or hostile responses, bodies are read through a size limit.
-Reading more than `MaxResponseBodySize` bytes returns `ErrResponseBodyTooLarge`.
+`MaxResponseBodySize` defaults to 10 MiB and applies to both success and error bodies.
+A body exactly at the limit is accepted. For a larger body, check
+`errors.Is(err, httphelper.ErrResponseBodyTooLarge)`. Set this package variable
+before starting concurrent requests.
 
 ```go
-httphelper.MaxResponseBodySize = 1 << 20 // 1 MiB; default is 10 MiB
+httphelper.MaxResponseBodySize = 1 << 20 // 1 MiB
 ```
+
+Setting the limit to `math.MaxInt64` allows the entire body to be buffered in memory.

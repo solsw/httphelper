@@ -82,6 +82,19 @@ type E struct {
 	S string
 }
 
+func TestNewError_RejectsInvalidObject(t *testing.T) {
+	for _, body := range []string{`{"I":7,"other":1}`, `{"I":7}]`, `{"I":7}}`, `{"I":7} {}`} {
+		rs := &http.Response{Body: io.NopCloser(strings.NewReader(body))}
+		got, err := NewError[E](rs, ErrorOptionWithObject(), ErrorOptionWithMessage())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Object != (E{}) || got.Message != body {
+			t.Errorf("body %q: got Object=%+v Message=%q", body, got.Object, got.Message)
+		}
+	}
+}
+
 func Test_objMsg_E(t *testing.T) {
 	type args struct {
 		herr    *Error[E]

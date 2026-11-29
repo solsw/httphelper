@@ -8,10 +8,10 @@ import (
 
 // JSONReader creates [bytes.Reader] containing JSON-encoded 'in'
 // to use as body with [http.NewRequest] or [http.NewRequestWithContext].
-// If 'in' is nil, nil is returned.
+// If 'in' is nil, it returns an empty reader suitable for a request without a body.
 func JSONReader(in any) (*bytes.Reader, error) {
 	if in == nil {
-		return nil, nil
+		return bytes.NewReader(nil), nil
 	}
 	jin, err := json.Marshal(in)
 	if err != nil {
